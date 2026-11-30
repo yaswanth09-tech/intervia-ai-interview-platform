@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import Navbar from '../components/Navbar'
+import DashboardHeader from '../components/DashboardHeader'
 import api from '../api/axios'
 
 export default function DescriptiveRound() {
@@ -9,56 +9,60 @@ export default function DescriptiveRound() {
   const sessionId = searchParams.get('session_id')
 
   const [questions, setQuestions] = useState([])
-  const [currentIndex, setCurrentIndex] = useState(0)
-  const [answeredIds, setAnsweredIds] = useState(new Set())
+  const [index, setIndex] = useState(0)
+  const [done, setDone] = useState(false)
   const [loading, setLoading] = useState(true)
+  const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
 
   const [mode, setMode] = useState('text') // 'text' | 'voice'
   const [textAnswer, setTextAnswer] = useState('')
-  const [submitting, setSubmitting] = useState(false)
-
   const [isRecording, setIsRecording] = useState(false)
   const [recordedBlob, setRecordedBlob] = useState(null)
   const mediaRecorderRef = useRef(null)
   const chunksRef = useRef([])
 
+  // Load questions. After a refresh, continue at the first unanswered one.
   useEffect(() => {
     if (!sessionId) {
-      setError('No session found. Go back and start an interview.')
+      setError('No active session found.')
       setLoading(false)
       return
     }
     api
-      .get(`/interview/session/${sessionId}`)
-      .then((res) => setQuestions(res.data.descriptive || []))
-      .catch((err) => setError(err.response?.data?.detail || 'Failed to load questions.'))
+      .post(`/interview/descriptive/begin/${sessionId}`)
+      .then((res) => {
+        const qs = res.data.questions
+        const answered = new Set(res.data.answered_ids)
+        const first = qs.findIndex((q) => !answered.has(q.id))
+        setQuestions(qs)
+        if (first === -1) setDone(true)
+        else setIndex(first)
+      })
+      .catch((err) => setError(err.response?.data?.detail || 'Could not load the descriptive round.'))
       .finally(() => setLoading(false))
   }, [sessionId])
 
-  const current = questions[currentIndex]
+  const current = questions[index]
 
   async function startRecording() {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
       const recorder = new MediaRecorder(stream)
       chunksRef.current = []
-
       recorder.ondataavailable = (e) => {
         if (e.data.size > 0) chunksRef.current.push(e.data)
       }
       recorder.onstop = () => {
-        const blob = new Blob(chunksRef.current, { type: 'audio/webm' })
-        setRecordedBlob(blob)
+        setRecordedBlob(new Blob(chunksRef.current, { type: 'audio/webm' }))
         stream.getTracks().forEach((t) => t.stop())
       }
-
       recorder.start()
       mediaRecorderRef.current = recorder
       setIsRecording(true)
       setRecordedBlob(null)
-    } catch (err) {
-      setError('Microphone access denied. Switch to text answer instead.')
+    } catch {
+      setError('Microphone access denied. Switch to typing instead.')
     }
   }
 
@@ -67,177 +71,162 @@ export default function DescriptiveRound() {
     setIsRecording(false)
   }
 
-  async function goToNextQuestion() {
+  // After a saved answer: next question, or finish the round
+  async function moveOn() {
     setTextAnswer('')
     setRecordedBlob(null)
-    setError('')
-    if (currentIndex < questions.length - 1) {
-      setCurrentIndex(currentIndex + 1)
-    } else {
-      setSubmitting(true)
-      try {
-        await api.post('/interview/evaluate', { session_id: sessionId })
-      } catch (err) {
-        console.warn('Evaluation trigger warning:', err)
-      } finally {
-        setSubmitting(false)
-        navigate(`/interview/results?session_id=${sessionId}`)
-      }
-    }
-  }
-
-  async function handleSubmitText() {
-    if (!textAnswer.trim()) {
-      setError('Please write an answer, or use skip.')
+    if (index < questions.length - 1) {
+      setIndex(index + 1)
       return
     }
+    await api.post(`/interview/descriptive/finish/${sessionId}`)
+    setDone(true)
+  }
+
+  // One helper for text, voice and skip
+  async function send(request, fallbackMessage) {
     setSubmitting(true)
     setError('')
     try {
-      await api.post('/interview/answer/text', {
-        session_id: sessionId,
-        question_id: current.id,
-        answer_text: textAnswer.trim(),
-      })
-      setAnsweredIds((prev) => new Set(prev).add(current.id))
-      goToNextQuestion()
+      await request()
+      await moveOn()
     } catch (err) {
-      setError(err.response?.data?.detail || 'Failed to submit answer.')
+      setError(err.response?.data?.detail || fallbackMessage)
     } finally {
       setSubmitting(false)
     }
   }
 
-  async function handleSubmitVoice() {
-    if (!recordedBlob) {
-      setError('Record an answer first, or use skip.')
-      return
-    }
-    setSubmitting(true)
-    setError('')
-    try {
-      const formData = new FormData()
-      formData.append('file', recordedBlob, 'answer.webm')
-      await api.post(
-        `/interview/answer/voice?session_id=${sessionId}&question_id=${current.id}`,
-        formData,
-        { headers: { 'Content-Type': 'multipart/form-data' } }
+  function handleSubmit() {
+    if (mode === 'text') {
+      if (!textAnswer.trim()) return setError('Please write an answer, or skip.')
+      send(
+        () =>
+          api.post('/interview/answer/text', {
+            session_id: sessionId,
+            question_id: current.id,
+            answer_text: textAnswer.trim(),
+          }),
+        'Could not save your answer.'
       )
-      setAnsweredIds((prev) => new Set(prev).add(current.id))
-      goToNextQuestion()
-    } catch (err) {
-      setError(err.response?.data?.detail || 'Failed to transcribe answer. Try again.')
-    } finally {
-      setSubmitting(false)
+    } else {
+      if (!recordedBlob) return setError('Record an answer first, or skip.')
+      const form = new FormData()
+      form.append('file', recordedBlob, 'answer.webm')
+      send(
+        () =>
+          api.post(
+            `/interview/answer/voice?session_id=${sessionId}&question_id=${current.id}`,
+            form,
+            { headers: { 'Content-Type': 'multipart/form-data' } }
+          ),
+        'Could not transcribe your answer. Try again.'
+      )
     }
   }
 
-  async function handleSkip() {
-    setSubmitting(true)
-    setError('')
-    try {
-      await api.post('/interview/answer/skip', {
-        session_id: sessionId,
-        question_id: current.id,
-      })
-      goToNextQuestion()
-    } catch (err) {
-      setError(err.response?.data?.detail || 'Failed to skip question.')
-    } finally {
-      setSubmitting(false)
-    }
+  function handleSkip() {
+    send(
+      () => api.post('/interview/answer/skip', { session_id: sessionId, question_id: current.id }),
+      'Could not skip this question.'
+    )
   }
 
-  if (loading) {
-    return (
-      <div className="min-h-screen">
-        <Navbar />
-        <main className="mx-auto max-w-2xl px-6 py-16 text-center text-sm text-muted">
-          loading questions…
-        </main>
+  const shell = (content) => (
+    <div className="relative min-h-screen overflow-x-hidden bg-paper font-body">
+      <div className="relative z-10">
+        <DashboardHeader />
+        <main className="mx-auto max-w-2xl px-6 py-10">{content}</main>
+      </div>
+    </div>
+  )
+
+  if (loading) return shell(<p className="text-center text-sm text-muted">Loading your questions…</p>)
+
+  if (done) {
+    return shell(
+      <div className="rounded-2xl border border-border bg-white p-6 text-center shadow-[0_10px_30px_-24px_rgba(20,22,43,0.25)]">
+        <h1 className="font-display text-xl font-bold text-ink">Interview questions complete</h1>
+        <p className="mt-2 text-sm text-[#4A4D68]">
+          Your answers are saved. Your results will be shown at the end.
+        </p>
+        <p className="mt-4 text-xs text-muted">The results page is built in a later step.</p>
+        <button
+          onClick={() => navigate('/dashboard')}
+          className="mt-6 rounded-lg border border-border bg-white px-4 py-2 text-sm font-medium text-ink transition hover:border-signal hover:bg-signal-soft hover:text-signal"
+        >
+          Back to Dashboard
+        </button>
       </div>
     )
   }
 
   if (!current) {
-    return (
-      <div className="min-h-screen">
-        <Navbar />
-        <main className="mx-auto max-w-2xl px-6 py-16 text-center text-sm text-muted">
-          {error || 'No descriptive questions found.'}
-        </main>
+    return shell(
+      <div className="rounded-xl border border-bad/30 bg-[#FDECEF] p-4 text-sm text-[#9B1C31]">
+        {error || 'No questions available.'}
       </div>
     )
   }
 
-  const progress = ((currentIndex + 1) / questions.length) * 100
+  const progress = (index / questions.length) * 100
+  const label = current.kind === 'project' ? `Project: ${current.label}` : `Skill: ${current.label}`
 
-  return (
-    <div className="min-h-screen">
-      <Navbar />
-      <main className="mx-auto max-w-2xl px-6 py-10">
-        <div className="mb-6">
-          <div className="mb-2 flex items-center justify-between text-sm">
-            <span className="font-medium">
-              Question {currentIndex + 1} of {questions.length}
-            </span>
-            <span className="text-muted">{Math.round(progress)}%</span>
-          </div>
-          <div className="h-1 w-full rounded-full bg-border">
-            <div
-              className="h-full rounded-full bg-signal transition-all duration-300"
-              style={{ width: `${progress}%` }}
-            />
-          </div>
+  return shell(
+    <>
+      <div className="mb-6">
+        <div className="mb-2 flex items-center justify-between text-xs font-semibold text-muted">
+          <span>Question {index + 1} of {questions.length}</span>
+          <span>{label}</span>
+        </div>
+        <div className="h-1.5 w-full rounded-full bg-border">
+          <div
+            className="h-full rounded-full bg-signal transition-all duration-300"
+            style={{ width: `${progress}%` }}
+          />
+        </div>
+      </div>
+
+      {error && (
+        <div className="mb-4 rounded-xl border border-bad/30 bg-[#FDECEF] p-3 text-sm text-[#9B1C31]">
+          {error}
+        </div>
+      )}
+
+      <div className="rounded-2xl border border-border bg-white p-6 shadow-[0_10px_30px_-24px_rgba(20,22,43,0.25)]">
+        <h2 className="whitespace-pre-wrap text-lg font-semibold leading-relaxed text-ink">
+          {current.question}
+        </h2>
+
+        <div className="mt-5 flex gap-2">
+          {['text', 'voice'].map((m) => (
+            <button
+              key={m}
+              onClick={() => setMode(m)}
+              className={`rounded-lg px-3 py-1.5 text-sm font-medium transition ${
+                mode === m ? 'bg-signal text-white' : 'border border-border bg-white text-muted'
+              }`}
+            >
+              {m === 'text' ? 'Type answer' : 'Record answer'}
+            </button>
+          ))}
         </div>
 
-        {error && (
-          <div className="mb-6 rounded-sm border border-bad/30 bg-bad/5 px-4 py-3 text-sm text-bad">
-            {error}
-          </div>
-        )}
-
-        <div className="rounded-lg border border-border bg-panel p-6">
-          {current.topic && (
-            <span className="mb-2 inline-block rounded-sm bg-signal-soft px-2 py-0.5 text-xs font-medium text-signal">
-              {current.topic}
-            </span>
-          )}
-          <h2 className="mb-6 text-lg font-semibold leading-relaxed">{current.question}</h2>
-
-          <div className="mb-4 flex gap-2">
-            <button
-              onClick={() => setMode('text')}
-              className={`rounded-sm px-3 py-1.5 text-sm font-medium transition ${
-                mode === 'text' ? 'bg-signal text-white' : 'border border-border text-muted'
-              }`}
-            >
-              ✍️ Type answer
-            </button>
-            <button
-              onClick={() => setMode('voice')}
-              className={`rounded-sm px-3 py-1.5 text-sm font-medium transition ${
-                mode === 'voice' ? 'bg-signal text-white' : 'border border-border text-muted'
-              }`}
-            >
-              🎙️ Record answer
-            </button>
-          </div>
-
+        <div className="mt-4">
           {mode === 'text' ? (
             <textarea
               value={textAnswer}
               onChange={(e) => setTextAnswer(e.target.value)}
-              rows={6}
-              placeholder="Type your answer here..."
-              className="w-full rounded-sm border border-border p-3 text-sm outline-none focus:border-signal"
+              rows={7}
+              placeholder="Type your answer here…"
+              className="w-full rounded-lg border border-border bg-paper p-3 text-sm text-ink outline-none focus:border-signal"
             />
           ) : (
-            <div className="rounded-sm border border-border bg-paper p-6 text-center">
+            <div className="rounded-lg border border-border bg-paper p-6 text-center">
               {!isRecording && !recordedBlob && (
                 <button
                   onClick={startRecording}
-                  className="rounded-full bg-signal px-6 py-3 text-sm font-medium text-white hover:bg-signal/90"
+                  className="rounded-full bg-signal px-6 py-3 text-sm font-medium text-white hover:brightness-110"
                 >
                   ● Start recording
                 </button>
@@ -253,10 +242,7 @@ export default function DescriptiveRound() {
               {recordedBlob && !isRecording && (
                 <div>
                   <audio controls src={URL.createObjectURL(recordedBlob)} className="mx-auto mb-3" />
-                  <button
-                    onClick={startRecording}
-                    className="text-sm text-muted underline hover:text-ink"
-                  >
+                  <button onClick={startRecording} className="text-sm text-muted underline hover:text-ink">
                     Re-record
                   </button>
                 </div>
@@ -264,30 +250,26 @@ export default function DescriptiveRound() {
             </div>
           )}
         </div>
+      </div>
 
-        <div className="mt-8 flex gap-3">
-          <button
-            onClick={handleSkip}
-            disabled={submitting}
-            className="rounded-sm border border-border px-4 py-2 text-sm font-medium text-muted hover:border-ink disabled:opacity-50"
-          >
-            Skip question
-          </button>
-          <button
-            onClick={mode === 'text' ? handleSubmitText : handleSubmitVoice}
-            disabled={submitting}
-            className="ml-auto rounded-sm bg-signal px-6 py-2 text-sm font-medium text-white hover:bg-signal/90 disabled:opacity-50"
-          >
-            {submitting
-              ? mode === 'voice'
-                ? 'Transcribing…'
-                : 'Submitting…'
-              : currentIndex < questions.length - 1
-              ? 'Submit & next →'
-              : 'Submit & finish'}
-          </button>
-        </div>
-      </main>
-    </div>
+      <div className="mt-8 flex gap-3">
+        <button
+          onClick={handleSkip}
+          disabled={submitting || isRecording}
+          className="rounded-lg border border-border bg-white px-4 py-2 text-sm font-medium text-muted transition hover:border-ink disabled:opacity-50"
+        >
+          Skip question
+        </button>
+        <button
+          onClick={handleSubmit}
+          disabled={submitting || isRecording}
+          className="ml-auto rounded-lg bg-gradient-to-r from-[#4640DE] via-[#5A3FD6] to-[#3B5BDB] px-6 py-2.5 text-sm font-semibold text-white shadow-[0_10px_30px_-12px_rgba(70,64,222,0.6)] transition hover:brightness-110 disabled:opacity-50"
+        >
+          {submitting
+            ? mode === 'voice' ? 'Transcribing…' : 'Saving…'
+            : index < questions.length - 1 ? 'Submit & next →' : 'Submit & finish'}
+        </button>
+      </div>
+    </>
   )
 }

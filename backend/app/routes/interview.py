@@ -35,6 +35,7 @@ from app.services.stt_service import transcribe_audio
 from app.models.mcq import AdaptiveAnswerRequest
 from app.services.adaptive_service import estimate_total, find_next
 
+
 from app.models.evaluation import (
     EvaluateSessionRequest,
     EvaluateSessionResponse,
@@ -46,6 +47,7 @@ from app.services.evaluation_service import evaluate_answer, keyword_overlap_rat
 from app.services.feedback_service import generate_feedback_and_roadmap
 from app.services.resume_analyzer import add_status, analyze_jd, analyze_resume
 from app.services.blueprint_service import make_blueprint
+from app.services.descriptive_service import make_project_items, assemble_descriptive
 from app.services.pool_service import generate_pools, summarize
 from app.routes.jd import get_owned_jd
 from app.services.skills_db import build_skill_entries
@@ -335,7 +337,11 @@ def _validate_question_belongs_to_session(session_doc: dict, question_id: str) -
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="This question does not belong to the given session.",
         )
-
+    if question_id in session_doc.get("descriptive_answers", {}):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="This question was already answered.",
+        )
 
 async def _store_descriptive_answer(
     session_id: str, question_id: str, answer_type: AnswerType, answer_text: str | None
@@ -743,9 +749,19 @@ async def prepare_test(
             detail="Question generation failed for every skill. Please try again.",
         )
 
+    # Project questions: one Gemini call, from the resume's project text only
+    resume_doc = await resumes_collection.find_one({"_id": ObjectId(session_doc["resume_id"])})
+    parsed = (resume_doc or {}).get("parsed", {})
+    project_items = await make_project_items(session_doc, parsed)
+
     await sessions_collection.update_one(
         {"_id": ObjectId(session_id)},
-        {"$set": {"blueprint": blueprint, "pools": pools, "stage": "pools_ready"}},
+        {"$set": {
+            "blueprint": blueprint,
+            "pools": pools,
+            "project_items": project_items,
+            "stage": "pools_ready",
+        }},
     )
     logger.info("pools ready session=%s ready=%d/%d", session_id, len(ready), len(pools))
 
@@ -854,3 +870,64 @@ async def answer_adaptive_mcq(
 
     session_doc["mcq_log"] = session_doc.get("mcq_log", []) + [entry]
     return await _serve_next_mcq(session_doc)
+
+def _public_descriptive(items: list) -> list:
+    return [
+        {
+            "id": d["id"],
+            "kind": d["kind"],
+            "label": d.get("skill") or d.get("project"),
+            "question": d["question"],
+        }
+        for d in items
+    ]
+
+
+@router.post("/descriptive/begin/{session_id}")
+async def begin_descriptive(session_id: str, current_user: UserOut = Depends(get_current_user)):
+    """Build (once) and return the 6 descriptive questions. Safe to call after a refresh."""
+    session_doc = await _get_owned_session(session_id, current_user.id)
+    if not session_doc.get("mcq_done"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Finish the MCQ round first.",
+        )
+
+    items = session_doc.get("descriptive")
+    if not items or not items[0].get("kind"):  # not built yet (or old-format data)
+        items = assemble_descriptive(session_doc, session_doc.get("project_items", []))
+        if not items:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="No descriptive questions could be built.",
+            )
+        await sessions_collection.update_one(
+            {"_id": session_doc["_id"]},
+            {"$set": {"descriptive": items, "descriptive_started_at": datetime.now(timezone.utc)}},
+        )
+        logger.info("descriptive built session=%s items=%d", session_id, len(items))
+
+    return {
+        "questions": _public_descriptive(items),
+        "answered_ids": list(session_doc.get("descriptive_answers", {}).keys()),
+    }
+
+
+@router.post("/descriptive/finish/{session_id}")
+async def finish_descriptive(session_id: str, current_user: UserOut = Depends(get_current_user)):
+    """Mark the round done once every question is answered or skipped. No scores here."""
+    session_doc = await _get_owned_session(session_id, current_user.id)
+    items = session_doc.get("descriptive") or []
+    answers = session_doc.get("descriptive_answers", {})
+    if not items or any(d["id"] not in answers for d in items):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Answer or skip every question first.",
+        )
+    skipped = sum(1 for a in answers.values() if a.get("answer_type") == "skip")
+    await sessions_collection.update_one(
+        {"_id": session_doc["_id"]},
+        {"$set": {"descriptive_done": True, "descriptive_done_at": datetime.now(timezone.utc)}},
+    )
+    logger.info("descriptive done session=%s skipped=%d/%d", session_id, skipped, len(items))
+    return {"done": True, "total": len(items), "skipped": skipped}
