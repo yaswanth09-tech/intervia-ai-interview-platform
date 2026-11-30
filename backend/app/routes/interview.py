@@ -48,6 +48,7 @@ from app.services.feedback_service import generate_feedback_and_roadmap
 from app.services.resume_analyzer import add_status, analyze_jd, analyze_resume
 from app.services.blueprint_service import make_blueprint
 from app.services.descriptive_service import make_project_items, assemble_descriptive
+from app.services.scoring_service import build_results, score_descriptive
 from app.services.pool_service import generate_pools, summarize
 from app.routes.jd import get_owned_jd
 from app.services.skills_db import build_skill_entries
@@ -931,3 +932,43 @@ async def finish_descriptive(session_id: str, current_user: UserOut = Depends(ge
     )
     logger.info("descriptive done session=%s skipped=%d/%d", session_id, skipped, len(items))
     return {"done": True, "total": len(items), "skipped": skipped}
+
+@router.post("/score/{session_id}")
+async def score_session(session_id: str, current_user: UserOut = Depends(get_current_user)):
+    """Score the whole interview once, save it as session.results, and return it."""
+    session_doc = await _get_owned_session(session_id, current_user.id)
+    if not session_doc.get("descriptive_done"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Finish the descriptive round first.",
+        )
+
+    # Already scored: return the saved results, no new Gemini calls
+    if session_doc.get("results"):
+        return session_doc["results"]
+
+    try:
+        desc_rows = await score_descriptive(
+            session_doc["descriptive"], session_doc.get("descriptive_answers", {})
+        )
+    except GeminiError as e:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Scoring failed. Please try again. ({e})",
+        )
+
+    results = build_results(session_doc, desc_rows)
+    results["scored_at"] = datetime.now(timezone.utc)
+
+    await sessions_collection.update_one(
+        {"_id": session_doc["_id"]},
+        {"$set": {"results": results, "stage": "scored"}},
+    )
+    logger.info(
+        "scored session=%s overall=%s mcq=%s desc=%s",
+        session_id,
+        results["overall"]["score"],
+        results["overall"]["mcq_score"],
+        results["overall"]["descriptive_score"],
+    )
+    return results

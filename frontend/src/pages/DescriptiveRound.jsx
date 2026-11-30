@@ -80,6 +80,8 @@ export default function DescriptiveRound() {
       return
     }
     await api.post(`/interview/descriptive/finish/${sessionId}`)
+    // Score now. If this fails, the results page (Step 7) will ask again.
+    await api.post(`/interview/score/${sessionId}`).catch(() => {})
     setDone(true)
   }
 

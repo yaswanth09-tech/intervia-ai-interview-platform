@@ -53,8 +53,19 @@ def keyword_overlap_ratio(question: str, answer: str) -> float:
     return round(len(overlap) / len(q_terms), 2)
 
 
-def _build_evaluation_prompt(question: str, answer: str) -> str:
+def _build_evaluation_prompt(question: str, answer: str, kind: str = "skill") -> str:
+    if kind == "project":
+        extra = (
+            "This is a question about the candidate's own project. You cannot check the "
+            "project itself, so judge only what the answer says: are the technical claims "
+            "accurate, consistent and specific? Do not assume facts that are not in the answer."
+        )
+    else:
+        extra = "Judge the technical accuracy of the answer for this skill."
+
     return f"""You are an experienced technical interviewer scoring a candidate's answer.
+{extra}
+Use only the question and the answer below. Never invent facts about the candidate.
 
 QUESTION: {question}
 
@@ -76,16 +87,18 @@ Respond with ONLY valid JSON, no markdown fences, no commentary, in this exact s
 }}"""
 
 
-async def evaluate_answer(question: str, answer: str) -> dict:
+async def evaluate_answer(question: str, answer: str, kind: str = "skill") -> dict:
     """Returns a dict matching EvaluationScores. Raises GeminiError on failure."""
-    prompt = _build_evaluation_prompt(question, answer)
-    result = await generate_json(prompt)
-
-    required_keys = {"correctness", "relevance", "completeness", "communication", "justification"}
-    if not required_keys.issubset(result.keys()):
-        raise GeminiError(f"Evaluation response missing expected fields: {result}")
-
-    for key in ("correctness", "relevance", "completeness", "communication"):
-        result[key] = max(0, min(10, int(result[key])))
-
+    keys = ["correctness", "relevance", "completeness", "communication", "justification"]
+    result = await generate_json(
+        _build_evaluation_prompt(question, answer, kind),
+        task="evaluate_answer",
+        required_keys=keys,
+        temperature=0.2,
+    )
+    for key in keys[:4]:
+        try:
+            result[key] = max(0, min(10, int(round(float(result[key])))))
+        except (TypeError, ValueError):
+            raise GeminiError(f"Score for {key} is not a number: {result[key]!r}")
     return result
