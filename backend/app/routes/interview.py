@@ -47,6 +47,8 @@ from app.services.feedback_service import generate_feedback_and_roadmap
 from app.services.resume_analyzer import add_status, analyze_jd, analyze_resume
 from app.services.blueprint_service import make_blueprint
 from app.services.pool_service import generate_pools, summarize
+from app.routes.jd import get_owned_jd
+from app.services.skills_db import build_skill_entries
 
 router = APIRouter(prefix="/interview", tags=["interview"])
 logger = logging.getLogger("intervia.interview")
@@ -598,73 +600,80 @@ async def get_interview_history(
 
     return history
 
-MIN_JD_CHARS = 50
-MAX_JD_CHARS = 6000
-
-
 @router.post("/start", response_model=StartInterviewResponse, status_code=status.HTTP_201_CREATED)
 async def start_interview(
     payload: StartInterviewRequest,
     current_user: UserOut = Depends(get_current_user),
 ):
     """Create a session with a mode and the list of skills to test."""
-    # 1. Check the JD rules first (cheap, no database)
-    jd_text = (payload.jd_text or "").strip()
+    # 1. In resume_jd mode a parsed JD is required
+    jd_doc = None
     if payload.mode == InterviewMode.resume_jd:
-        if len(jd_text) < MIN_JD_CHARS:
+        if not payload.jd_id:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Please paste a job description (at least {MIN_JD_CHARS} characters).",
+                detail="Please add a job description first.",
             )
-        if len(jd_text) > MAX_JD_CHARS:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Job description is too long (max {MAX_JD_CHARS} characters).",
-            )
-    else:
-        jd_text = ""  # resume mode ignores any JD
+        jd_doc = await get_owned_jd(payload.jd_id, current_user.id)
 
     # 2. Load the resume
     try:
         resume_object_id = ObjectId(payload.resume_id)
     except Exception:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Resume not found")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Resume not found",
+        )
 
     resume_doc = await resumes_collection.find_one(
         {"_id": resume_object_id, "user_id": current_user.id}
     )
     if resume_doc is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Resume not found")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Resume not found",
+        )
 
     raw_text = resume_doc.get("raw_text")
     if not raw_text:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="This resume was uploaded before analysis existed. Please upload it again.",
+            detail="Please upload your resume again.",
         )
 
-    # 3. Resume analysis (reuse the saved one if it exists)
+    # 3. Resume analysis (saved at upload; the user's edits are already in it)
     try:
         analysis = resume_doc.get("analysis")
         if not analysis:
             analysis = await analyze_resume(raw_text)
             await resumes_collection.update_one(
-                {"_id": resume_object_id}, {"$set": {"analysis": analysis}}
+                {"_id": resume_object_id},
+                {"$set": {"analysis": analysis}},
             )
-
-        # 4. Decide which skills will be tested
-        if payload.mode == InterviewMode.resume_jd:
-            jd_skills = await analyze_jd(jd_text)
-            skills = add_status(jd_skills, analysis["skills"], raw_text)
-        else:
-            skills = [{**s, "status": "in_resume"} for s in analysis["skills"]]
     except GeminiError as e:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=str(e),
+        )
+
+    # 4. Which skills will be tested
+    if jd_doc:
+        wanted = (
+            jd_doc["parsed"]["required_skills"]
+            + jd_doc["parsed"]["preferred_skills"]
+        )
+        skills = add_status(
+            build_skill_entries(wanted),
+            analysis["skills"],
+            raw_text,
+        )
+    else:
+        skills = [{**s, "status": "in_resume"} for s in analysis["skills"]]
 
     if not skills:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="No skills were found to build the test. Try a different resume or job description.",
+            detail="No skills were found to build the test.",
         )
 
     # 5. Save the session
@@ -672,14 +681,20 @@ async def start_interview(
         "user_id": current_user.id,
         "resume_id": payload.resume_id,
         "mode": payload.mode.value,
-        "jd_text": jd_text,
+        "jd_id": payload.jd_id if jd_doc else None,
+        "jd_text": jd_doc["jd_text"] if jd_doc else "",
         "domain": analysis["domain"],
         "skills": skills,
-        "stage": "setup",  # Step 3 will move it to "pools_ready"
+        "stage": "setup",
         "created_at": datetime.now(timezone.utc),
     }
     inserted = await sessions_collection.insert_one(session_doc)
-    logger.info("session started mode=%s domain=%s skills=%d", payload.mode.value, analysis["domain"], len(skills))
+    logger.info(
+        "session started mode=%s domain=%s skills=%d",
+        payload.mode.value,
+        analysis["domain"],
+        len(skills),
+    )
 
     return StartInterviewResponse(
         session_id=str(inserted.inserted_id),
@@ -688,6 +703,7 @@ async def start_interview(
         skills=skills,
         created_at=session_doc["created_at"],
     )
+
 
 @router.post("/prepare/{session_id}")
 async def prepare_test(

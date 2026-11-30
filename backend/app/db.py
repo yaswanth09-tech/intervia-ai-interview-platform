@@ -11,4 +11,5 @@ db = client[settings.mongo_db_name]
 
 users_collection = db["users"]
 resumes_collection = db["resumes"]
+jds_collection = db["jds"]
 sessions_collection = db["interview_sessions"]

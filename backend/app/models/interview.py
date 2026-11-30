@@ -69,7 +69,7 @@ class StartInterviewRequest(BaseModel):
     resume_id: str
     mode: InterviewMode
     jd_text: str | None = None  # needed only for resume_jd
-
+    jd_id: str | None = None
 
 class StartInterviewResponse(BaseModel):
     session_id: str

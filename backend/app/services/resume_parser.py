@@ -21,6 +21,7 @@ import spacy
 
 _nlp = None
 
+from app.services.skills_db import build_skill_entries, find_skills_in_text, group_by_type
 
 def get_nlp():
     """Load the spaCy model once and reuse it (loading is slow)."""
@@ -38,6 +39,7 @@ SECTION_HEADINGS = {
     "experience": [r"experience", r"work experience", r"professional experience", r"employment history"],
     "projects": [r"projects", r"personal projects", r"academic projects"],
     "certifications": [r"certifications", r"certificates", r"licenses"],
+    "summary": [r"summary", r"professional summary", r"career objective", r"objective", r"profile", r"about me"],
 }
 
 _MONTHS = (
@@ -232,15 +234,100 @@ def parse_resume_text(text: str) -> dict:
     nlp = get_nlp()
     sections = split_into_sections(text)
 
+    # Skills: the Skills section, else any known skill found in the text
+    skill_names = parse_skills(sections.get("skills", "")) or find_skills_in_text(text)
+    names = [e["name"] for e in build_skill_entries(skill_names)]
+    contact = extract_contact(text)
+
     return {
-        "skills": parse_skills(sections.get("skills", "")),
+        "skills": names,
         "education": parse_education(sections.get("education", ""), nlp),
         "experience": parse_experience(sections.get("experience", ""), nlp),
         "projects": _lines_to_list(sections.get("projects", "")),
         "certifications": _lines_to_list(sections.get("certifications", "")),
         "raw_text_length": len(text),
+        # new fields
+        "contact": contact,
+        "summary": " ".join(sections.get("summary", "").split())[:600],
+        "skills_by_type": group_by_type(names),
+        "project_details": parse_projects(sections.get("projects", "")),
+        "section_order_found": find_section_order(text, bool(contact["email"] or contact["phone"])),
     }
 
+EMAIL_PATTERN = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+PHONE_PATTERN = re.compile(r"\+?\d[\d\s().-]{8,16}\d")
+LINK_PATTERN = re.compile(r"(?:https?://|www\.)[^\s,;)|]+|(?:linkedin\.com|github\.com)/[^\s,;)|]+", re.IGNORECASE)
+_META = re.compile(r"^(github|tech\s*stack|technologies)\b", re.IGNORECASE)
+
+
+def extract_contact(text: str) -> dict:
+    """Email, phone and links from the top of the resume."""
+    head = "\n".join(text.splitlines()[:15])
+    email = EMAIL_PATTERN.search(text)
+    phone = None
+    for candidate in PHONE_PATTERN.findall(head):
+        digits = re.sub(r"\D", "", candidate)
+        if 10 <= len(digits) <= 13 and not DATE_RANGE_PATTERN.search(candidate):
+            phone = candidate.strip()
+            break
+    links = []
+    for link in LINK_PATTERN.findall(head):
+        if link not in links:
+            links.append(link)
+    return {"email": email.group(0) if email else None, "phone": phone, "links": links}
+
+
+def parse_projects(section_text: str) -> list[dict]:
+    """Projects as {name, tech, link, description}.
+
+    A title is the line before a 'GitHub' or 'Tech Stack' line.
+    If a project has no tech line, known skills in its description are used.
+    """
+    lines = []
+    for raw in section_text.splitlines():
+        s = raw.strip().lstrip("•-*▪● ").strip()
+        if s:
+            lines.append(s)
+
+    projects, current = [], None
+    for i, text in enumerate(lines):
+        nxt = lines[i + 1] if i + 1 < len(lines) else ""
+        if _META.match(text):
+            if current is None:
+                continue
+            value = text.split(":", 1)[1].strip() if ":" in text else text
+            if text.lower().startswith("github"):
+                current["link"] = value
+            else:
+                current["tech"] = [t.strip() for t in re.split(r"[,|/]", value) if t.strip()]
+        elif current is None or _META.match(nxt):
+            current = {"name": text, "tech": [], "link": None, "_desc": []}
+            projects.append(current)
+        else:
+            current["_desc"].append(text)
+
+    for p in projects:
+        p["description"] = " ".join(p.pop("_desc"))
+        if not p["tech"]:
+            p["tech"] = find_skills_in_text(p["name"] + " " + p["description"])
+    return projects
+
+
+def find_section_order(text: str, has_header: bool) -> list[str]:
+    """Section keys in the order their headings appear. 'header' comes first."""
+    order = ["header"] if has_header else []
+    for line in text.splitlines():
+        candidate = _clean_heading_candidate(line)
+        if not candidate or len(candidate) > 40:
+            continue
+        key = next(
+            (k for k, pats in SECTION_HEADINGS.items()
+             if any(re.fullmatch(p, candidate, re.IGNORECASE) for p in pats)),
+            None,
+        )
+        if key and key not in order:
+            order.append(key)
+    return order
 
 def parse_resume_pdf(file_bytes: bytes) -> dict:
     text = extract_text_from_pdf(file_bytes)

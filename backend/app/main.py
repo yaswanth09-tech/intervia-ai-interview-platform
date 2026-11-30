@@ -3,7 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.core.logging_config import setup_logging
 from app.core.config import settings
 from app.db import client as mongo_client
-from app.routes import auth, resume, interview
+from app.routes import auth, resume, interview,jd
 
 setup_logging()
 app = FastAPI(title="Intervia")
@@ -19,7 +19,7 @@ app.add_middleware(
 app.include_router(auth.router)
 app.include_router(resume.router)
 app.include_router(interview.router)
-
+app.include_router(jd.router)
 
 @app.on_event("startup")
 async def check_mongo_connection():
