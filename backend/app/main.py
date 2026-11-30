@@ -1,10 +1,11 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-
+from app.core.logging_config import setup_logging
 from app.core.config import settings
 from app.db import client as mongo_client
 from app.routes import auth, resume, interview
 
+setup_logging()
 app = FastAPI(title="Intervia")
 
 app.add_middleware(

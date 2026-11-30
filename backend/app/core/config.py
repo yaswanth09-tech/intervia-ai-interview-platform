@@ -18,6 +18,11 @@ class Settings(BaseSettings):
     gemini_api_key: str | None = None
     gemini_model: str = "gemini-2.5-flash"
 
+    # NEW: Gemini behaviour
+    dev_mock_gemini: bool = False      # True = read saved JSON, never call Gemini
+    gemini_temperature: float = 0.3    # low = more consistent output
+    gemini_max_parallel: int = 2       # free-tier safe: max 2 calls at once
+
     model_config = SettingsConfigDict(
         env_file=BASE_DIR / ".env",
         env_file_encoding="utf-8",

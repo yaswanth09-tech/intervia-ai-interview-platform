@@ -4,6 +4,10 @@ backend/.env
 backend/.env.local
 frontend/.env
 frontend/.env.local
+logs/
+__pycache__/
+venv/
+node_modules/
 
 # Python
 venv/
@@ -27,3 +31,8 @@ build/
 # OS
 .DS_Store
 Thumbs.db
+
+# Extra safety
+*.log
+.env.*
+!.env.example
