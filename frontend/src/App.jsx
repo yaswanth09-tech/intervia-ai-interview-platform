@@ -12,6 +12,7 @@ import DescriptiveRound from './pages/DescriptiveRound'
 import InterviewResults from './pages/InterviewResults'
 import SelectMode from './pages/SelectMode'
 import MCQTest from './pages/MCQTest'
+import JdParse from './pages/JdParse'
 
 export default function App() {
   return (
@@ -42,6 +43,14 @@ export default function App() {
             element={
               <ProtectedRoute>
                 <SelectMode />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/interview/jd"
+            element={
+              <ProtectedRoute>
+                <JdParse />
               </ProtectedRoute>
             }
           />
