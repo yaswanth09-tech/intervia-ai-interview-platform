@@ -32,6 +32,8 @@ from app.models.mcq import MCQAnswer, MCQRoundResults, MCQScore, SubmitMCQAnswer
 from app.models.user import UserOut
 from app.services.gemini_service import GeminiError, generate_json
 from app.services.stt_service import transcribe_audio
+from app.models.mcq import AdaptiveAnswerRequest
+from app.services.adaptive_service import estimate_total, find_next
 
 from app.models.evaluation import (
     EvaluateSessionRequest,
@@ -43,6 +45,8 @@ from app.models.feedback import FeedbackSection, FullInterviewReport, RoadmapIte
 from app.services.evaluation_service import evaluate_answer, keyword_overlap_ratio
 from app.services.feedback_service import generate_feedback_and_roadmap
 from app.services.resume_analyzer import add_status, analyze_jd, analyze_resume
+from app.services.blueprint_service import make_blueprint
+from app.services.pool_service import generate_pools, summarize
 
 router = APIRouter(prefix="/interview", tags=["interview"])
 logger = logging.getLogger("intervia.interview")
@@ -684,3 +688,153 @@ async def start_interview(
         skills=skills,
         created_at=session_doc["created_at"],
     )
+
+@router.post("/prepare/{session_id}")
+async def prepare_test(
+    session_id: str,
+    current_user: UserOut = Depends(get_current_user),
+):
+    """Blueprint (rules) -> pools (Gemini). Saves everything on the server."""
+    session_doc = await _get_owned_session(session_id, current_user.id)
+
+    # Already prepared: return the saved summary, no new Gemini calls
+    if session_doc.get("stage") == "pools_ready":
+        return {
+            "session_id": session_id,
+            "stage": "pools_ready",
+            **summarize(session_doc["blueprint"], session_doc["pools"]),
+        }
+
+    skills = session_doc.get("skills")
+    if not skills:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="This session has no skills. Start the interview again.",
+        )
+
+    blueprint = make_blueprint(skills)
+    if not blueprint["skills"]:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="None of the skills can be tested with technical questions.",
+        )
+
+    pools = await generate_pools(blueprint["skills"], session_doc.get("domain", "other"))
+    ready = [p for p in pools if p["status"] == "ready"]
+    if not ready:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Question generation failed for every skill. Please try again.",
+        )
+
+    await sessions_collection.update_one(
+        {"_id": ObjectId(session_id)},
+        {"$set": {"blueprint": blueprint, "pools": pools, "stage": "pools_ready"}},
+    )
+    logger.info("pools ready session=%s ready=%d/%d", session_id, len(ready), len(pools))
+
+    return {
+        "session_id": session_id,
+        "stage": "pools_ready",
+        **summarize(blueprint, pools),
+    }
+async def _serve_next_mcq(session_doc: dict) -> dict:
+    """Pick the next question (Python rules) and save it as the current one."""
+    pools = session_doc["pools"]
+    log = session_doc.get("mcq_log", [])
+    total = estimate_total(pools)
+    found = find_next(pools, log)
+
+    if found is None:
+        await sessions_collection.update_one(
+            {"_id": session_doc["_id"]},
+            {"$set": {"mcq_done": True, "mcq_current": None}},
+        )
+        return {"done": True, "answered": len(log), "total": total, "question": None}
+
+    pool, q = found
+    await sessions_collection.update_one(
+        {"_id": session_doc["_id"]},
+        {"$set": {"mcq_current": {
+            "skill": pool["skill"],
+            "question_id": q["id"],
+            "shown_at": datetime.now(timezone.utc),
+        }}},
+    )
+    # The client gets NO correct_answer and NO level
+    return {
+        "done": False,
+        "answered": len(log),
+        "total": total,
+        "question": {
+            "id": q["id"],
+            "skill": pool["skill"],
+            "question": q["question"],
+            "options": q["options"],
+        },
+    }
+
+
+def _seconds_since(moment) -> float:
+    if moment.tzinfo is None:  # MongoDB returns times without a timezone
+        moment = moment.replace(tzinfo=timezone.utc)
+    return round((datetime.now(timezone.utc) - moment).total_seconds(), 1)
+
+
+@router.post("/mcq/begin/{session_id}")
+async def begin_adaptive_mcq(session_id: str, current_user: UserOut = Depends(get_current_user)):
+    """Start (or resume after a refresh) the adaptive MCQ round."""
+    session_doc = await _get_owned_session(session_id, current_user.id)
+    if session_doc.get("stage") != "pools_ready":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Prepare the questions first.",
+        )
+    return await _serve_next_mcq(session_doc)
+
+
+@router.post("/mcq/answer")
+async def answer_adaptive_mcq(
+    payload: AdaptiveAnswerRequest,
+    current_user: UserOut = Depends(get_current_user),
+):
+    """Score one answer on the server, then return the next question."""
+    session_doc = await _get_owned_session(payload.session_id, current_user.id)
+    current = session_doc.get("mcq_current")
+
+    # Only the question that was just shown can be answered, and only once
+    if not current or current["question_id"] != payload.question_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="This is not the current question.",
+        )
+
+    pool = next(p for p in session_doc["pools"] if p["skill"] == current["skill"])
+    q = next(x for x in pool["mcq"] if x["id"] == payload.question_id)
+    if payload.selected_option not in q["options"]:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="That option does not belong to this question.",
+        )
+
+    is_correct = payload.selected_option == q["correct_answer"]
+    entry = {
+        "skill": current["skill"],
+        "question_id": q["id"],
+        "level": q["level"],
+        "selected": payload.selected_option,
+        "correct": is_correct,
+        "seconds": _seconds_since(current["shown_at"]),
+        "answered_at": datetime.now(timezone.utc),
+    }
+    await sessions_collection.update_one(
+        {"_id": session_doc["_id"]},
+        {"$push": {"mcq_log": entry}, "$set": {"mcq_current": None}},
+    )
+    logger.info(
+        "mcq answer session=%s skill=%s level=%s correct=%s seconds=%s",
+        payload.session_id, entry["skill"], entry["level"], is_correct, entry["seconds"],
+    )
+
+    session_doc["mcq_log"] = session_doc.get("mcq_log", []) + [entry]
+    return await _serve_next_mcq(session_doc)

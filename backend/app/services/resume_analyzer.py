@@ -15,6 +15,8 @@ logger = logging.getLogger("intervia.analyzer")
 
 ALLOWED_TYPES = {"programming", "tool", "concept", "soft_skill"}
 DEFAULT_TYPE = "concept"  # safe default, never "programming"
+# Markup / data formats are not programming languages -> never get code questions
+MARKUP_SKILLS = {"html", "html5", "css", "css3", "xml", "json", "yaml", "markdown"}
 
 ALLOWED_DOMAINS = {
     # Software and IT
@@ -110,6 +112,8 @@ def clean_analysis(raw: dict, resume_text: str, check_grounding: bool = True) ->
             continue
 
         skill_type = clean_skill_type(item.get("type"))
+        if key in MARKUP_SKILLS and skill_type == "programming":
+            skill_type = "concept"
         seen.add(key)
         skills.append({
             "name": name,

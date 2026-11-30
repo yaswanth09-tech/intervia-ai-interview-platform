@@ -1,0 +1,13 @@
+{
+  "mcq": [
+    {"level": "easy", "question": "What is the main purpose of version control?", "options": ["Track changes over time", "Speed up the CPU", "Compress images", "Encrypt emails"], "correct_answer": "Track changes over time"},
+    {"level": "easy", "question": "Which of these describes a variable?", "options": ["A named storage for a value", "A type of network cable", "A printer driver", "A file format"], "correct_answer": "A named storage for a value"},
+    {"level": "medium", "question": "Why do teams review each other's work?", "options": ["To catch mistakes early", "To slow down delivery", "To avoid documentation", "To reduce testing"], "correct_answer": "To catch mistakes early"},
+    {"level": "medium", "question": "What does caching usually improve?", "options": ["Response speed", "Screen brightness", "Battery color", "Keyboard layout"], "correct_answer": "Response speed"},
+    {"level": "hard", "question": "What is the main risk of too much caching?", "options": ["Stale data", "Smaller files", "Faster boot", "Lower memory use"], "correct_answer": "Stale data"},
+    {"level": "hard", "question": "When is an index on a column NOT helpful?", "options": ["When the table is tiny or rarely filtered", "When the column is filtered often", "When queries use joins", "When data is sorted by it"], "correct_answer": "When the table is tiny or rarely filtered"}
+  ],
+  "descriptive": [
+    {"question": "Explain a situation where you would choose this skill over an alternative, and why."}
+  ]
+}

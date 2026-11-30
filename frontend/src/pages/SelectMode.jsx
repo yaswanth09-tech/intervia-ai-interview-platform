@@ -26,6 +26,8 @@ export default function SelectMode() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [result, setResult] = useState(null)
+  const [prep, setPrep] = useState(null)
+  const [preparing, setPreparing] = useState(false)
 
   async function handleAnalyze() {
     if (!resumeId) {
@@ -47,7 +49,18 @@ export default function SelectMode() {
       setLoading(false)
     }
   }
-
+  async function handlePrepare() {
+    setPreparing(true)
+    setError('')
+    try {
+      const res = await api.post(`/interview/prepare/${result.session_id}`)
+      setPrep(res.data)
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Could not prepare questions. Please try again.')
+    } finally {
+      setPreparing(false)
+    }
+  }
   return (
     <div className="relative min-h-screen overflow-x-hidden bg-paper font-body">
       <div
@@ -187,18 +200,43 @@ export default function SelectMode() {
                 </div>
               </div>
 
-              <p className="mt-4 text-sm text-muted">
-                Question generation is built in the next step. Session saved: {result.session_id}
-              </p>
+                  <button
+                    onClick={() => navigate(`/interview/test?session_id=${prep.session_id}`)}
+                    className="mt-4 rounded-lg bg-gradient-to-r from-[#4640DE] via-[#5A3FD6] to-[#3B5BDB] px-6 py-2.5 text-sm font-semibold text-white shadow-[0_10px_30px_-12px_rgba(70,64,222,0.6)] transition hover:brightness-110"
+                  >
+                    Start interview →
+                  </button>
 
-              <div className="mt-6">
-                <button
-                  onClick={() => setResult(null)}
-                  className="rounded-lg border border-border bg-white px-4 py-2 text-sm font-medium text-ink transition hover:border-signal hover:bg-signal-soft hover:text-signal"
-                >
-                  ← Change mode
-                </button>
-              </div>
+                            {!prep ? (
+                <div className="mt-6">
+                  <button
+                    onClick={handlePrepare}
+                    disabled={preparing}
+                    className="rounded-lg bg-gradient-to-r from-[#4640DE] via-[#5A3FD6] to-[#3B5BDB] px-6 py-2.5 text-sm font-semibold text-white shadow-[0_10px_30px_-12px_rgba(70,64,222,0.6)] transition hover:brightness-110 disabled:opacity-50"
+                  >
+                    {preparing ? 'Preparing questions…' : 'Prepare questions →'}
+                  </button>
+                  <p className="mt-2 text-xs text-muted">This can take up to a minute.</p>
+                </div>
+              ) : (
+                <div className="mt-6 rounded-2xl border border-border bg-white p-5">
+                  <p className="text-sm font-semibold text-ink">Question pools are ready</p>
+                  <ul className="mt-3 space-y-1 text-sm text-[#3F4260]">
+                    {prep.skills.map((s, i) => (
+                      <li key={i}>
+                        {s.skill}: {s.mcq_count} MCQs, {s.descriptive_count} descriptive
+                        {s.status !== 'ready' && <span className="text-[#9B1C31]"> (failed)</span>}
+                      </li>
+                    ))}
+                  </ul>
+                  <button
+                    onClick={() => navigate(`/interview/test?session_id=${prep.session_id}`)}
+                    className="mt-4 rounded-lg bg-gradient-to-r from-[#4640DE] via-[#5A3FD6] to-[#3B5BDB] px-6 py-2.5 text-sm font-semibold text-white shadow-[0_10px_30px_-12px_rgba(70,64,222,0.6)] transition hover:brightness-110"
+                  >
+                    Start interview →
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </main>

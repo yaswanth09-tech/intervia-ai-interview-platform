@@ -37,3 +37,9 @@ class MCQRoundResults(BaseModel):
     correct_count: int
     total_questions: int
     question_results: list[MCQScore] = Field(default_factory=list)
+
+class AdaptiveAnswerRequest(BaseModel):
+    """Body of POST /interview/mcq/answer (one answer at a time)."""
+    session_id: str
+    question_id: str
+    selected_option: str
