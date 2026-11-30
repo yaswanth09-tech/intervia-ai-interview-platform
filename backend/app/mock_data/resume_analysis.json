@@ -1,0 +1,10 @@
+{
+  "domain": "mechanical",
+  "skills": [
+    {"name": "AutoCAD", "type": "tool"},
+    {"name": "Thermodynamics", "type": "concept"},
+    {"name": "Python", "type": "programming"},
+    {"name": "Teamwork", "type": "soft_skill"},
+    {"name": "Welding", "type": "banana"}
+  ]
+}

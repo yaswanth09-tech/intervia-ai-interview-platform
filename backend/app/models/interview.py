@@ -58,3 +58,22 @@ class InterviewSessionInDB(BaseModel):
     mcqs: list[dict]
     descriptive: list[dict]
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+class InterviewMode(str, Enum):
+    """Only two modes exist. JD-only is future work."""
+    resume = "resume"
+    resume_jd = "resume_jd"
+
+
+class StartInterviewRequest(BaseModel):
+    resume_id: str
+    mode: InterviewMode
+    jd_text: str | None = None  # needed only for resume_jd
+
+
+class StartInterviewResponse(BaseModel):
+    session_id: str
+    mode: InterviewMode
+    domain: str
+    skills: list[dict]
+    created_at: datetime    

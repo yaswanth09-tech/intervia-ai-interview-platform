@@ -10,6 +10,7 @@ import MCQRound from './pages/MCQRound'
 import MCQResults from './pages/MCQResults'
 import DescriptiveRound from './pages/DescriptiveRound'
 import InterviewResults from './pages/InterviewResults'
+import SelectMode from './pages/SelectMode'
 
 export default function App() {
   return (
@@ -32,6 +33,14 @@ export default function App() {
             element={
               <ProtectedRoute>
                 <ResumeUpload />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/interview/mode"
+            element={
+              <ProtectedRoute>
+                <SelectMode />
               </ProtectedRoute>
             }
           />

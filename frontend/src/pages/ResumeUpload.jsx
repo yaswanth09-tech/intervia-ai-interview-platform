@@ -239,10 +239,10 @@ export default function ResumeUpload() {
                   Upload a different file
                 </button>
                 <button
-                  onClick={() => navigate(`/interview/difficulty?resume_id=${parsedResumeId}`)}
+                   onClick={() => navigate(`/interview/mode?resume_id=${parsedResumeId}`)}
                   className="rounded-xl bg-gradient-to-r from-[#4640DE] via-[#5A3FD6] to-[#3B5BDB] px-4 py-2 text-sm font-semibold text-white shadow-[0_10px_30px_-12px_rgba(70,64,222,0.6)] transition hover:shadow-[0_14px_36px_-10px_rgba(70,64,222,0.7)] hover:brightness-110"
                 >
-                  Continue → choose difficulty
+                  Continue → choose mode
                 </button>
               </div>
             </div>

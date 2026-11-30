@@ -1,0 +1,9 @@
+{
+  "skills": [
+    {"name": "Python", "type": "programming"},
+    {"name": "Thermodynamics", "type": "concept"},
+    {"name": "Docker", "type": "tool"},
+    {"name": "SQL", "type": "programming"},
+    {"name": "Communication", "type": "soft_skill"}
+  ]
+}
