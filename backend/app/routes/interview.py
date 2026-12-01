@@ -50,6 +50,9 @@ from app.services.blueprint_service import make_blueprint
 from app.services.descriptive_service import make_project_items, assemble_descriptive
 from app.services.scoring_service import build_results, score_descriptive
 from app.services.roadmap_service import build_roadmap
+from app.services.integrity_service import (
+    ALLOWED_EVENTS, MAX_EVENTS, IntegrityBatch, summarize as summarize_integrity,
+)
 from app.services.pool_service import generate_pools, summarize
 from app.routes.jd import get_owned_jd
 from app.services.skills_db import build_skill_entries
@@ -975,8 +978,10 @@ async def score_session(session_id: str, current_user: UserOut = Depends(get_cur
     return results
 
 INTEGRITY_NOTE = (
-    "The integrity monitor reduces and detects cheating (copy, paste, right-click, "
-    "tab switches, leaving fullscreen). It cannot stop Google Lens, a second device or AI tools."
+    "Intervia's integrity monitor helps keep the test fair. It blocks pasting, copying and "
+    "right-click on the test pages, requires fullscreen, and records tab switches and time away "
+    "with timestamps for every question. The flag is a review signal, not a verdict. "
+    "Like any browser-based monitor, it cannot see screenshots, other devices or AI tools."
 )
 
 
@@ -999,8 +1004,39 @@ async def get_report(session_id: str, current_user: UserOut = Depends(get_curren
         "results": results,
         "roadmap": build_roadmap(results["skills"]),
         "integrity": {
-            "monitored": "integrity_events" in session_doc,
-            "events": session_doc.get("integrity_events", []),
+            "monitored": bool(session_doc.get("integrity_monitored")),
+            "summary": summarize_integrity(session_doc.get("integrity_events", [])),
             "note": INTEGRITY_NOTE,
         },
     }
+
+@router.post("/integrity/{session_id}")
+async def log_integrity(
+    session_id: str,
+    payload: IntegrityBatch,
+    current_user: UserOut = Depends(get_current_user),
+):
+    """Save integrity events silently. Nothing is returned to show the student."""
+    session_doc = await _get_owned_session(session_id, current_user.id)
+    if len(session_doc.get("integrity_events", [])) >= MAX_EVENTS:
+        return {"saved": 0}
+
+    now = datetime.now(timezone.utc)
+    events = []
+    for e in payload.events[:50]:
+        if e.type not in ALLOWED_EVENTS:
+            continue
+        item = e.model_dump()
+        if item["away_seconds"] is not None:
+            item["away_seconds"] = max(0.0, min(item["away_seconds"], 3600.0))
+        item["received_at"] = now
+        events.append(item)
+    if not events:
+        return {"saved": 0}
+
+    await sessions_collection.update_one(
+        {"_id": session_doc["_id"]},
+        {"$push": {"integrity_events": {"$each": events}}, "$set": {"integrity_monitored": True}},
+    )
+    logger.info("integrity session=%s types=%s", session_id, [e["type"] for e in events])
+    return {"saved": len(events)}

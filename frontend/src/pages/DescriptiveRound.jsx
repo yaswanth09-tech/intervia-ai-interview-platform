@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import DashboardHeader from '../components/DashboardHeader'
 import api from '../api/axios'
+import useIntegrity from '../hooks/useIntegrity'
+import FullscreenGate from '../components/FullscreenGate'
 
 export default function DescriptiveRound() {
   const navigate = useNavigate()
@@ -44,6 +46,12 @@ export default function DescriptiveRound() {
   }, [sessionId])
 
   const current = questions[index]
+  const integrity = useIntegrity(sessionId, 'descriptive', index + 1, !!current && !done)
+
+  // Leave fullscreen when the round is finished
+  useEffect(() => {
+    if (done && document.fullscreenElement) document.exitFullscreen().catch(() => {})
+  }, [done])
 
   async function startRecording() {
     try {
@@ -169,7 +177,9 @@ export default function DescriptiveRound() {
       </div>
     )
   }
-
+  if (integrity.blocked) {
+    return shell(<FullscreenGate onEnter={integrity.enterFullscreen} />)
+  }
   const progress = (index / questions.length) * 100
   const label = current.kind === 'project' ? `Project: ${current.label}` : `Skill: ${current.label}`
 
@@ -195,7 +205,7 @@ export default function DescriptiveRound() {
       )}
 
       <div className="rounded-2xl border border-border bg-white p-6 shadow-[0_10px_30px_-24px_rgba(20,22,43,0.25)]">
-        <h2 className="whitespace-pre-wrap text-lg font-semibold leading-relaxed text-ink">
+        <h2 className="select-none whitespace-pre-wrap text-lg font-semibold leading-relaxed text-ink">
           {current.question}
         </h2>
 

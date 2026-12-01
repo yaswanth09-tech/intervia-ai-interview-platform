@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import DashboardHeader from '../components/DashboardHeader'
 import api from '../api/axios'
+import useIntegrity from '../hooks/useIntegrity'
+import FullscreenGate from '../components/FullscreenGate'
 
 export default function MCQTest() {
   const navigate = useNavigate()
@@ -13,6 +15,7 @@ export default function MCQTest() {
   const [loading, setLoading] = useState(true)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
+  const integrity = useIntegrity(sessionId, 'mcq', data ? data.answered + 1 : null, !!data && !data.done)
 
   // Load the first (or current) question
   useEffect(() => {
@@ -67,6 +70,10 @@ export default function MCQTest() {
       </div>
     )
   }
+  // Not in fullscreen: hide the question until the student goes back in
+  if (!data.done && integrity.blocked) {
+    return shell(<FullscreenGate onEnter={integrity.enterFullscreen} />)
+  }
 
   // Finished: no scores are shown here (results come at the very end)
   if (data.done) {
@@ -112,7 +119,7 @@ export default function MCQTest() {
       )}
 
       <div className="rounded-2xl border border-border bg-white p-6 shadow-[0_10px_30px_-24px_rgba(20,22,43,0.25)]">
-        <h2 className="whitespace-pre-wrap text-lg font-semibold leading-relaxed text-ink">
+        <h2 className="select-none whitespace-pre-wrap text-lg font-semibold leading-relaxed text-ink">
           {q.question}
         </h2>
         <div className="mt-6 space-y-3">

@@ -218,95 +218,99 @@ function GapsTab({ results, roadmap }) {
   )
 }
 
+
 // ---------- Tab 4: Integrity ----------
-function IntegrityTab({ integrity }) {
-  return (
-    <div className={card}>
-      <h3 className="font-display text-lg font-bold text-ink">Integrity</h3>
-      {!integrity.monitored ? (
-        <p className="mt-3 text-sm text-[#4A4D68]">No integrity monitoring data was recorded for this interview.</p>
-      ) : (
-        <p className="mt-3 text-sm text-[#4A4D68]">{integrity.events.length} events recorded.</p>
-      )}
-      <p className="mt-4 rounded-lg border border-border bg-paper p-3 text-xs text-muted">{integrity.note}</p>
-    </div>
-  )
+const EVENT_LABEL = {
+  tab_switch: 'Tab switches',
+  window_blur: 'Window focus lost',
+  fullscreen_exit: 'Fullscreen exits',
+  paste_blocked: 'Paste blocked',
+  copy_blocked: 'Copy blocked',
+  cut_blocked: 'Cut blocked',
+  contextmenu_blocked: 'Right-click blocked',
+  drop_blocked: 'Drop blocked',
+}
+const FLAG = {
+  low: 'bg-[#E6F6EC] text-[#1B7F3B]',
+  medium: 'bg-[#FFF4DB] text-[#8A5A00]',
+  high: 'bg-[#FDECEF] text-[#9B1C31]',
 }
 
-export default function InterviewResults() {
-  const navigate = useNavigate()
-  const [searchParams] = useSearchParams()
-  const sessionId = searchParams.get('session_id')
+function IntegrityTab({ integrity }) {
+  const s = integrity.summary
+  return (
+    <div className="space-y-6">
+      {!integrity.monitored ? (
+        <div className={card}>
+          <h3 className="font-display text-lg font-bold text-ink">Integrity</h3>
+          <p className="mt-3 text-sm text-[#4A4D68]">No integrity monitoring data was recorded for this interview.</p>
+        </div>
+      ) : (
+        <>
+          <div className={card}>
+            <p className="text-xs font-semibold uppercase text-muted">Integrity flag</p>
+            <div className="mt-2 flex items-center gap-3">
+              <span className={`rounded-full px-3 py-1 text-sm font-semibold ${FLAG[s.flag]}`}>
+                {s.flag.charAt(0).toUpperCase() + s.flag.slice(1)}
+              </span>
+              <span className="text-sm text-[#4A4D68]">
+                {s.total} events · {s.away_seconds}s away from the test
+              </span>
+            </div>
+            <p className="mt-2 text-xs text-muted">Rule: {s.rule}</p>
+          </div>
 
-  const [report, setReport] = useState(null)
-  const [tab, setTab] = useState(0)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
+          <div className={card}>
+            <h3 className="font-display text-lg font-bold text-ink">Events by type</h3>
+            <table className="mt-4 w-full text-left text-sm">
+              <tbody>
+                {Object.entries(EVENT_LABEL).map(([k, label]) => (
+                  <tr key={k} className="border-t border-border">
+                    <td className="py-2 text-ink">{label}</td>
+                    <td className="text-right font-mono">{s.counts[k]}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
 
-  useEffect(() => {
-    if (!sessionId) {
-      setError('No active session found.')
-      setLoading(false)
-      return
-    }
-    // Scoring is safe to call again: it returns the saved results
-    api
-      .post(`/interview/score/${sessionId}`)
-      .then(() => api.get(`/interview/report/${sessionId}`))
-      .then((res) => setReport(res.data))
-      .catch((err) => setError(err.response?.data?.detail || 'Could not load your results.'))
-      .finally(() => setLoading(false))
-  }, [sessionId])
+          {s.per_question.length > 0 && (
+            <div className={card}>
+              <h3 className="font-display text-lg font-bold text-ink">Events by question</h3>
+              <table className="mt-4 w-full text-left text-sm">
+                <thead className="text-xs text-muted">
+                  <tr><th className="py-2">Round</th><th>Question</th><th>Events</th></tr>
+                </thead>
+                <tbody>
+                  {s.per_question.map((r, i) => (
+                    <tr key={i} className="border-t border-border">
+                      <td className="py-2">{r.round === 'mcq' ? 'MCQ' : 'Descriptive'}</td>
+                      <td>{r.question_no ?? '–'}</td>
+                      <td>{r.events}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
 
-  const shell = (content) => (
-    <div className="relative min-h-screen overflow-x-hidden bg-paper font-body">
-      <div className="relative z-10">
-        <DashboardHeader />
-        <main className="mx-auto max-w-4xl px-6 py-10">{content}</main>
-      </div>
+          {s.timeline.length > 0 && (
+            <div className={card}>
+              <h3 className="font-display text-lg font-bold text-ink">Timeline</h3>
+              <ul className="mt-4 max-h-72 space-y-1 overflow-y-auto text-xs text-[#4A4D68]">
+                {s.timeline.map((e, i) => (
+                  <li key={i} className="font-mono">
+                    {e.at ? new Date(e.at).toLocaleTimeString() : '–'} ·{' '}
+                    {e.round === 'mcq' ? 'MCQ' : 'Desc'} Q{e.question_no ?? '–'} ·{' '}
+                    {e.type === 'returned' ? `returned after ${e.away_seconds}s` : EVENT_LABEL[e.type] || e.type}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </>
+      )}
+      <p className="rounded-lg border border-border bg-paper p-3 text-xs text-muted">{integrity.note}</p>
     </div>
-  )
-
-  if (loading) return shell(<p className="text-center text-sm text-muted">Scoring your interview… this can take a little while.</p>)
-
-  if (!report) {
-    return shell(
-      <div className="rounded-xl border border-bad/30 bg-[#FDECEF] p-4 text-sm text-[#9B1C31]">
-        {error || 'No results available.'}
-      </div>
-    )
-  }
-
-  return shell(
-    <>
-      <h1 className="font-display text-2xl font-bold text-ink">Your interview results</h1>
-      <div className="mt-5 flex flex-wrap gap-2">
-        {TABS.map((t, i) => (
-          <button
-            key={t}
-            onClick={() => setTab(i)}
-            className={`rounded-lg px-4 py-2 text-sm font-medium transition ${
-              tab === i ? 'bg-signal text-white' : 'border border-border bg-white text-muted hover:text-ink'
-            }`}
-          >
-            {t}
-          </button>
-        ))}
-      </div>
-
-      <div className="mt-6">
-        {tab === 0 && <ResumeTab report={report} />}
-        {tab === 1 && <TestTab results={report.results} />}
-        {tab === 2 && <GapsTab results={report.results} roadmap={report.roadmap} />}
-        {tab === 3 && <IntegrityTab integrity={report.integrity} />}
-      </div>
-
-      <button
-        onClick={() => navigate('/dashboard')}
-        className="mt-8 rounded-lg border border-border bg-white px-4 py-2 text-sm font-medium text-ink transition hover:border-signal hover:bg-signal-soft hover:text-signal"
-      >
-        Back to Dashboard
-      </button>
-    </>
   )
 }
