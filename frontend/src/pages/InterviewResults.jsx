@@ -314,3 +314,82 @@ function IntegrityTab({ integrity }) {
     </div>
   )
 }
+
+
+export default function InterviewResults() {
+  const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
+  const sessionId = searchParams.get('session_id')
+
+  const [report, setReport] = useState(null)
+  const [tab, setTab] = useState(0)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    if (!sessionId) {
+      setError('No active session found.')
+      setLoading(false)
+      return
+    }
+    // Scoring is safe to call again: it returns the saved results
+    api
+      .post(`/interview/score/${sessionId}`)
+      .then(() => api.get(`/interview/report/${sessionId}`))
+      .then((res) => setReport(res.data))
+      .catch((err) => setError(err.response?.data?.detail || 'Could not load your results.'))
+      .finally(() => setLoading(false))
+  }, [sessionId])
+
+  const shell = (content) => (
+    <div className="relative min-h-screen overflow-x-hidden bg-paper font-body">
+      <div className="relative z-10">
+        <DashboardHeader />
+        <main className="mx-auto max-w-4xl px-6 py-10">{content}</main>
+      </div>
+    </div>
+  )
+
+  if (loading) return shell(<p className="text-center text-sm text-muted">Scoring your interview… this can take a little while.</p>)
+
+  if (!report) {
+    return shell(
+      <div className="rounded-xl border border-bad/30 bg-[#FDECEF] p-4 text-sm text-[#9B1C31]">
+        {error || 'No results available.'}
+      </div>
+    )
+  }
+
+  return shell(
+    <>
+      <h1 className="font-display text-2xl font-bold text-ink">Your interview results</h1>
+      <div className="mt-5 flex flex-wrap gap-2">
+        {TABS.map((t, i) => (
+          <button
+            key={t}
+            onClick={() => setTab(i)}
+            className={`rounded-lg px-4 py-2 text-sm font-medium transition ${
+              tab === i ? 'bg-signal text-white' : 'border border-border bg-white text-muted hover:text-ink'
+            }`}
+          >
+            {t}
+          </button>
+        ))}
+      </div>
+
+      <div className="mt-6">
+        {tab === 0 && <ResumeTab report={report} />}
+        {tab === 1 && <TestTab results={report.results} />}
+        {tab === 2 && <GapsTab results={report.results} roadmap={report.roadmap} />}
+        {tab === 3 && <IntegrityTab integrity={report.integrity} />}
+      </div>
+
+      <button
+        onClick={() => navigate('/dashboard')}
+        className="mt-8 rounded-lg border border-border bg-white px-4 py-2 text-sm font-medium text-ink transition hover:border-signal hover:bg-signal-soft hover:text-signal"
+      >
+        Back to Dashboard
+      </button>
+    </>
+  )
+}
