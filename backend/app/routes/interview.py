@@ -49,6 +49,7 @@ from app.services.resume_analyzer import add_status, analyze_jd, analyze_resume
 from app.services.blueprint_service import make_blueprint
 from app.services.descriptive_service import make_project_items, assemble_descriptive
 from app.services.scoring_service import build_results, score_descriptive
+from app.services.roadmap_service import build_roadmap
 from app.services.pool_service import generate_pools, summarize
 from app.routes.jd import get_owned_jd
 from app.services.skills_db import build_skill_entries
@@ -972,3 +973,34 @@ async def score_session(session_id: str, current_user: UserOut = Depends(get_cur
         results["overall"]["descriptive_score"],
     )
     return results
+
+INTEGRITY_NOTE = (
+    "The integrity monitor reduces and detects cheating (copy, paste, right-click, "
+    "tab switches, leaving fullscreen). It cannot stop Google Lens, a second device or AI tools."
+)
+
+
+@router.get("/report/{session_id}")
+async def get_report(session_id: str, current_user: UserOut = Depends(get_current_user)):
+    """Everything the results page needs. Scoring must already be done."""
+    session_doc = await _get_owned_session(session_id, current_user.id)
+    results = session_doc.get("results")
+    if not results:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Finish both rounds first.",
+        )
+    return {
+        "session_id": session_id,
+        "mode": session_doc.get("mode"),
+        "domain": session_doc.get("domain"),
+        "resume_id": session_doc.get("resume_id"),
+        "jd_id": session_doc.get("jd_id"),
+        "results": results,
+        "roadmap": build_roadmap(results["skills"]),
+        "integrity": {
+            "monitored": "integrity_events" in session_doc,
+            "events": session_doc.get("integrity_events", []),
+            "note": INTEGRITY_NOTE,
+        },
+    }

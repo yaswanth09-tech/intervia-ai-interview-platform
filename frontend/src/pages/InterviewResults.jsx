@@ -1,7 +1,237 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import Navbar from '../components/Navbar'
+import DashboardHeader from '../components/DashboardHeader'
+import ScoreCard from '../components/ScoreCard'
 import api from '../api/axios'
+
+const TABS = ['Resume Rating', 'Test Results', 'Skill Gaps & Roadmap', 'Integrity']
+
+const LIGHT = {
+  green: { label: 'Green', cls: 'bg-[#E6F6EC] text-[#1B7F3B]' },
+  amber: { label: 'Amber', cls: 'bg-[#FFF4DB] text-[#8A5A00]' },
+  red: { label: 'Red', cls: 'bg-[#FDECEF] text-[#9B1C31]' },
+  not_evidenced: { label: 'Not evidenced', cls: 'bg-[#FDECEF] text-[#9B1C31]' },
+  not_assessed: { label: 'Not assessed', cls: 'bg-paper text-muted' },
+}
+
+const card =
+  'rounded-2xl border border-border bg-white p-6 shadow-[0_10px_30px_-24px_rgba(20,22,43,0.25)]'
+
+function Badge({ status }) {
+  const l = LIGHT[status] || LIGHT.not_assessed
+  return <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${l.cls}`}>{l.label}</span>
+}
+
+const fmt = (v) => (v === null || v === undefined ? '–' : v)
+
+// ---------- Tab 1: Resume Rating (placeholder, filled in next step) ----------
+function ResumeTab({ report }) {
+  const [score, setScore] = useState(null)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    const params = report.jd_id ? { jd_id: report.jd_id } : {}
+    api
+      .get(`/resume/${report.resume_id}/score`, { params })
+      .then((res) => setScore(res.data))
+      .catch((err) => setError(err.response?.data?.detail || 'Could not load the resume rating.'))
+  }, [report.resume_id, report.jd_id])
+
+  if (error) return <div className={card}>{error}</div>
+  if (!score) return <p className="text-sm text-muted">Loading resume rating…</p>
+  return <ScoreCard score={score} />
+}
+
+// ---------- Tab 2: Test Results ----------
+function TestTab({ results }) {
+  const { overall, mcq, descriptive, formulas } = results
+  return (
+    <div className="space-y-6">
+      <div className={card}>
+        <p className="text-xs font-semibold uppercase text-muted">Overall interview score</p>
+        <div className="mt-2 flex items-center gap-3">
+          <span className="font-display text-4xl font-bold text-ink">{overall.score}</span>
+          <span className="text-sm text-muted">/ 100</span>
+          <Badge status={overall.status} />
+        </div>
+        <p className="mt-2 text-sm text-[#4A4D68]">
+          MCQ {fmt(overall.mcq_score)} · Descriptive {fmt(overall.descriptive_score)}
+        </p>
+      </div>
+
+      <div className={card}>
+        <h3 className="font-display text-lg font-bold text-ink">MCQ results by skill</h3>
+        <div className="mt-4 overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead className="text-xs text-muted">
+              <tr>
+                <th className="py-2">Skill</th><th>Correct</th><th>Easy</th><th>Medium</th>
+                <th>Hard</th><th>Score</th><th>Avg time</th>
+              </tr>
+            </thead>
+            <tbody>
+              {mcq.per_skill.map((r) => (
+                <tr key={r.skill} className="border-t border-border">
+                  <td className="py-2 font-medium text-ink">{r.skill}</td>
+                  <td>{r.correct}/{r.answered}</td>
+                  {['easy', 'medium', 'hard'].map((lv) => (
+                    <td key={lv}>{r.levels[lv].correct}/{r.levels[lv].asked}</td>
+                  ))}
+                  <td>{fmt(r.score)}</td>
+                  <td>{r.avg_seconds}s</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+      {(mcq.questions || []).length > 0 && (
+        <div className={card}>
+          <h3 className="font-display text-lg font-bold text-ink">Time per MCQ</h3>
+          <div className="mt-4 overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="text-xs text-muted">
+                <tr><th className="py-2">#</th><th>Skill</th><th>Level</th><th>Result</th><th>Time</th></tr>
+              </thead>
+              <tbody>
+                {mcq.questions.map((q) => (
+                  <tr key={q.n} className="border-t border-border">
+                    <td className="py-2">{q.n}</td>
+                    <td className="font-medium text-ink">{q.skill}</td>
+                    <td>{q.level}</td>
+                    <td>{q.correct ? 'Correct' : 'Wrong'}</td>
+                    <td>{q.seconds}s</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+      <div className={card}>
+        <h3 className="font-display text-lg font-bold text-ink">
+          Descriptive answers ({descriptive.skipped} of {descriptive.total} skipped)
+        </h3>
+        <div className="mt-4 space-y-4">
+          {descriptive.answers.map((a) => (
+            <div key={a.id} className="rounded-lg border border-border p-4">
+              <div className="flex items-center justify-between text-xs font-semibold text-muted">
+                <span>{a.kind === 'project' ? 'Project' : 'Skill'}: {a.label}</span>
+                <span>
+                  {a.skipped ? 'Skipped (0)' : `Score ${a.score}`}
+                  {a.seconds != null && ` · ${a.seconds}s`}
+                </span>
+              </div>
+              <p className="mt-2 text-sm font-medium text-ink">{a.question}</p>
+              {!a.skipped && (
+                <>
+                  <p className="mt-2 whitespace-pre-wrap text-sm text-[#4A4D68]">{a.answer_text}</p>
+                  <p className="mt-2 text-xs text-muted">
+                    Correctness {a.scores.correctness} · Relevance {a.scores.relevance} · Completeness{' '}
+                    {a.scores.completeness} · Communication {a.scores.communication}
+                  </p>
+                  <p className="mt-1 text-xs text-muted">{a.scores.justification}</p>
+                </>
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className={card}>
+        <h3 className="font-display text-lg font-bold text-ink">How the scores are calculated</h3>
+        <ul className="mt-3 space-y-2 text-sm text-[#4A4D68]">
+          {Object.entries(formulas).map(([k, v]) => (
+            <li key={k}><span className="font-semibold text-ink">{k.replace(/_/g, ' ')}:</span> {v}</li>
+          ))}
+        </ul>
+        <p className="mt-3 text-xs text-muted">
+          Each skill has only a few questions, so these results are indicative, not final.
+        </p>
+      </div>
+    </div>
+  )
+}
+
+// ---------- Tab 3: Skill gaps + roadmap tree ----------
+function GapsTab({ results, roadmap }) {
+  return (
+    <div className="space-y-6">
+      <div className={card}>
+        <h3 className="font-display text-lg font-bold text-ink">Skill gap table</h3>
+        <div className="mt-4 overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead className="text-xs text-muted">
+              <tr>
+                <th className="py-2">Skill</th><th>In resume</th><th>MCQ</th>
+                <th>Descriptive</th><th>Combined</th><th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {results.skills.map((s) => (
+                <tr key={s.skill} className="border-t border-border">
+                  <td className="py-2 font-medium text-ink">{s.skill}</td>
+                  <td>{s.resume_status === 'missing' ? 'No' : 'Yes'}</td>
+                  <td>{fmt(s.mcq_score)}</td>
+                  <td>{fmt(s.descriptive_score)}</td>
+                  <td>{fmt(s.score)}</td>
+                  <td><Badge status={s.status} /></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="mt-3 text-xs text-muted">
+          Green 70 and above · Amber 40 to 69.9 · Red below 40. "Not assessed" means we did not test
+          that skill, so nothing is claimed about it.
+        </p>
+      </div>
+
+      <div className={card}>
+        <h3 className="font-display text-lg font-bold text-ink">Learning roadmap</h3>
+        {roadmap.length === 0 ? (
+          <p className="mt-3 text-sm text-[#4A4D68]">No weak or missing skills were found. Nothing to add.</p>
+        ) : (
+          <ul className="mt-4 space-y-5">
+            {roadmap.map((t) => (
+              <li key={t.topic}>
+                <div className="flex items-center gap-2">
+                  <span className="font-semibold text-ink">{t.topic}</span>
+                  <Badge status={t.status} />
+                </div>
+                <p className="text-xs text-muted">{t.reason}</p>
+                <ul className="ml-2 mt-2 space-y-1 border-l-2 border-border pl-4">
+                  {t.subtopics.map((s) => (
+                    <li key={s} className="text-sm text-[#4A4D68]">{s}</li>
+                  ))}
+                </ul>
+              </li>
+            ))}
+          </ul>
+        )}
+        <p className="mt-4 text-xs text-muted">
+          Topics are listed from most urgent to least urgent. They are general study topics, not
+          statements about you.
+        </p>
+      </div>
+    </div>
+  )
+}
+
+// ---------- Tab 4: Integrity ----------
+function IntegrityTab({ integrity }) {
+  return (
+    <div className={card}>
+      <h3 className="font-display text-lg font-bold text-ink">Integrity</h3>
+      {!integrity.monitored ? (
+        <p className="mt-3 text-sm text-[#4A4D68]">No integrity monitoring data was recorded for this interview.</p>
+      ) : (
+        <p className="mt-3 text-sm text-[#4A4D68]">{integrity.events.length} events recorded.</p>
+      )}
+      <p className="mt-4 rounded-lg border border-border bg-paper p-3 text-xs text-muted">{integrity.note}</p>
+    </div>
+  )
+}
 
 export default function InterviewResults() {
   const navigate = useNavigate()
@@ -9,237 +239,74 @@ export default function InterviewResults() {
   const sessionId = searchParams.get('session_id')
 
   const [report, setReport] = useState(null)
+  const [tab, setTab] = useState(0)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
   useEffect(() => {
     if (!sessionId) {
-      setError('No session specified.')
+      setError('No active session found.')
       setLoading(false)
       return
     }
-
+    // Scoring is safe to call again: it returns the saved results
     api
-      .get(`/interview/results-full/${sessionId}`)
+      .post(`/interview/score/${sessionId}`)
+      .then(() => api.get(`/interview/report/${sessionId}`))
       .then((res) => setReport(res.data))
-      .catch((err) => setError(err.response?.data?.detail || 'Failed to load interview report.'))
+      .catch((err) => setError(err.response?.data?.detail || 'Could not load your results.'))
       .finally(() => setLoading(false))
   }, [sessionId])
 
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-paper">
-        <Navbar />
-        <main className="mx-auto max-w-4xl px-6 py-20 text-center">
-          <div className="mx-auto mb-4 h-10 w-10 animate-spin rounded-full border-4 border-signal border-t-transparent"></div>
-          <p className="text-sm font-medium text-muted">Analyzing interview performance & generating your learning roadmap…</p>
-        </main>
+  const shell = (content) => (
+    <div className="relative min-h-screen overflow-x-hidden bg-paper font-body">
+      <div className="relative z-10">
+        <DashboardHeader />
+        <main className="mx-auto max-w-4xl px-6 py-10">{content}</main>
       </div>
-    )
-  }
-
-  if (error || !report) {
-    return (
-      <div className="min-h-screen bg-paper">
-        <Navbar />
-        <main className="mx-auto max-w-2xl px-6 py-16 text-center">
-          <div className="rounded-lg border border-bad/30 bg-bad/5 p-6 text-bad">
-            {error || 'Interview report not found.'}
-          </div>
-          <button
-            onClick={() => navigate('/dashboard')}
-            className="mt-6 rounded-sm bg-signal px-4 py-2 text-sm font-medium text-white"
-          >
-            Back to Dashboard
-          </button>
-        </main>
-      </div>
-    )
-  }
-
-  const { feedback, roadmap, difficulty } = report
-
-  return (
-    <div className="min-h-screen bg-paper pb-16">
-      <Navbar />
-      <main className="mx-auto max-w-5xl px-6 py-10">
-
-        {/* Header section */}
-        <div className="mb-8 flex flex-col sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="rounded-sm bg-signal/10 px-2.5 py-1 text-xs font-semibold capitalize text-signal">
-                {difficulty} Level Interview
-              </span>
-              <span className="text-xs text-muted">Session: {sessionId.slice(0, 8)}...</span>
-            </div>
-            <h1 className="mt-2 text-3xl font-bold tracking-tight text-ink">Interview Performance & Feedback</h1>
-          </div>
-          <button
-            onClick={() => navigate('/dashboard')}
-            className="mt-4 rounded-md border border-border bg-panel px-4 py-2 text-sm font-medium hover:bg-paper sm:mt-0"
-          >
-            Back to Dashboard
-          </button>
-        </div>
-
-        {/* Score Overview Cards */}
-        <div className="mb-10 grid grid-cols-1 gap-6 md:grid-cols-3">
-          <div className="rounded-xl border border-border bg-panel p-6 text-center shadow-sm">
-            <span className="text-xs font-semibold uppercase tracking-wider text-muted">Overall Score</span>
-            <div className="mt-2 text-5xl font-extrabold text-signal">
-              {Math.round(feedback.overall_score)}%
-            </div>
-            <p className="mt-2 text-xs text-muted">Composite performance across MCQ & Descriptive rounds</p>
-          </div>
-
-          <div className="rounded-xl border border-border bg-panel p-6 text-center shadow-sm">
-            <span className="text-xs font-semibold uppercase tracking-wider text-muted">MCQ Score</span>
-            <div className="mt-2 text-4xl font-bold text-ink">
-              {Math.round(feedback.mcq_score_percentage)}%
-            </div>
-            <p className="mt-2 text-xs text-muted">Technical knowledge accuracy</p>
-          </div>
-
-          <div className="rounded-xl border border-border bg-panel p-6 text-center shadow-sm">
-            <span className="text-xs font-semibold uppercase tracking-wider text-muted">Descriptive Rating</span>
-            <div className="mt-2 text-4xl font-bold text-ink">
-              {Math.round(feedback.descriptive_score_percentage)}%
-            </div>
-            <p className="mt-2 text-xs text-muted">Correctness, relevance & communication</p>
-          </div>
-        </div>
-
-        {/* Strengths, Weaknesses & Suggestions Grid */}
-        <div className="mb-12 grid grid-cols-1 gap-6 md:grid-cols-2">
-          
-          {/* Strengths */}
-          <div className="rounded-xl border border-good/30 bg-good/5 p-6">
-            <div className="flex items-center gap-2 mb-4">
-              <span className="text-xl">🌟</span>
-              <h2 className="text-lg font-semibold text-good">Strengths</h2>
-            </div>
-            <ul className="space-y-2">
-              {feedback.strengths.map((item, idx) => (
-                <li key={idx} className="flex items-start gap-2 text-sm text-ink">
-                  <span className="text-good font-bold">✓</span>
-                  <span>{item}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-
-          {/* Weak Topics */}
-          <div className="rounded-xl border border-warn/30 bg-warn/5 p-6">
-            <div className="flex items-center gap-2 mb-4">
-              <span className="text-xl">⚠️</span>
-              <h2 className="text-lg font-semibold text-warn">Areas to Improve</h2>
-            </div>
-            <ul className="space-y-2">
-              {feedback.weak_topics.map((item, idx) => (
-                <li key={idx} className="flex items-start gap-2 text-sm text-ink">
-                  <span className="text-warn font-bold">•</span>
-                  <span>{item}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-
-          {/* Skipped Topics */}
-          <div className="rounded-xl border border-border bg-panel p-6">
-            <div className="flex items-center gap-2 mb-4">
-              <span className="text-xl">⏭️</span>
-              <h2 className="text-lg font-semibold text-ink">Skipped Questions</h2>
-            </div>
-            {feedback.skipped_topics.length > 0 ? (
-              <ul className="space-y-2">
-                {feedback.skipped_topics.map((item, idx) => (
-                  <li key={idx} className="text-sm text-muted">
-                    • {item}
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="text-sm text-muted italic">No questions were skipped during this interview!</p>
-            )}
-          </div>
-
-          {/* Key Suggestions */}
-          <div className="rounded-xl border border-signal/30 bg-signal-soft/30 p-6">
-            <div className="flex items-center gap-2 mb-4">
-              <span className="text-xl">💡</span>
-              <h2 className="text-lg font-semibold text-signal">Actionable Suggestions</h2>
-            </div>
-            <ul className="space-y-2">
-              {feedback.suggestions.map((item, idx) => (
-                <li key={idx} className="flex items-start gap-2 text-sm text-ink">
-                  <span className="text-signal font-bold">→</span>
-                  <span>{item}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-
-        </div>
-
-        {/* Learning Roadmap Section */}
-        <div className="rounded-xl border border-border bg-panel p-8 shadow-sm">
-          <div className="mb-6">
-            <span className="text-xs font-semibold uppercase tracking-wider text-signal">Custom Preparation Plan</span>
-            <h2 className="mt-1 text-2xl font-bold text-ink">🚀 Recommended Learning Roadmap</h2>
-            <p className="text-sm text-muted">Step-by-step topic study plan based on your performance in this session.</p>
-          </div>
-
-          <div className="relative border-l-2 border-signal/30 ml-4 space-y-8 pl-6">
-            {roadmap.map((item) => (
-              <div key={item.step} className="relative">
-                {/* Step Circle */}
-                <div className="absolute -left-[35px] top-0 flex h-7 w-7 items-center justify-center rounded-full bg-signal text-xs font-bold text-white shadow-sm">
-                  {item.step}
-                </div>
-
-                <div className="rounded-lg border border-border bg-paper p-5">
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-base font-semibold text-ink">{item.topic}</h3>
-                    <span className="rounded bg-signal-soft px-2 py-0.5 text-xs font-medium text-signal">
-                      {item.target_skill_level}
-                    </span>
-                  </div>
-
-                  <p className="mt-2 text-sm text-muted leading-relaxed">{item.description}</p>
-
-                  {item.recommended_resources && item.recommended_resources.length > 0 && (
-                    <div className="mt-3">
-                      <span className="text-xs font-medium text-ink">Recommended Topics & Focus Areas:</span>
-                      <div className="mt-1.5 flex flex-wrap gap-1.5">
-                        {item.recommended_resources.map((res, rIdx) => (
-                          <span
-                            key={rIdx}
-                            className="rounded border border-border bg-panel px-2 py-0.5 text-xs text-muted"
-                          >
-                            📖 {res}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {/* Footer actions */}
-        <div className="mt-10 text-center">
-          <button
-            onClick={() => navigate('/interview/new')}
-            className="rounded-md bg-signal px-6 py-3 text-sm font-semibold text-white hover:bg-signal/90 shadow-md"
-          >
-            Start New Practice Interview →
-          </button>
-        </div>
-
-      </main>
     </div>
+  )
+
+  if (loading) return shell(<p className="text-center text-sm text-muted">Scoring your interview… this can take a little while.</p>)
+
+  if (!report) {
+    return shell(
+      <div className="rounded-xl border border-bad/30 bg-[#FDECEF] p-4 text-sm text-[#9B1C31]">
+        {error || 'No results available.'}
+      </div>
+    )
+  }
+
+  return shell(
+    <>
+      <h1 className="font-display text-2xl font-bold text-ink">Your interview results</h1>
+      <div className="mt-5 flex flex-wrap gap-2">
+        {TABS.map((t, i) => (
+          <button
+            key={t}
+            onClick={() => setTab(i)}
+            className={`rounded-lg px-4 py-2 text-sm font-medium transition ${
+              tab === i ? 'bg-signal text-white' : 'border border-border bg-white text-muted hover:text-ink'
+            }`}
+          >
+            {t}
+          </button>
+        ))}
+      </div>
+
+      <div className="mt-6">
+        {tab === 0 && <ResumeTab report={report} />}
+        {tab === 1 && <TestTab results={report.results} />}
+        {tab === 2 && <GapsTab results={report.results} roadmap={report.roadmap} />}
+        {tab === 3 && <IntegrityTab integrity={report.integrity} />}
+      </div>
+
+      <button
+        onClick={() => navigate('/dashboard')}
+        className="mt-8 rounded-lg border border-border bg-white px-4 py-2 text-sm font-medium text-ink transition hover:border-signal hover:bg-signal-soft hover:text-signal"
+      >
+        Back to Dashboard
+      </button>
+    </>
   )
 }

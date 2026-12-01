@@ -149,15 +149,14 @@ export default function DescriptiveRound() {
     return shell(
       <div className="rounded-2xl border border-border bg-white p-6 text-center shadow-[0_10px_30px_-24px_rgba(20,22,43,0.25)]">
         <h1 className="font-display text-xl font-bold text-ink">Interview questions complete</h1>
-        <p className="mt-2 text-sm text-[#4A4D68]">
-          Your answers are saved. Your results will be shown at the end.
+          <p className="mt-2 text-sm text-[#4A4D68]">
+          Your answers are saved. Click below to see your results.
         </p>
-        <p className="mt-4 text-xs text-muted">The results page is built in a later step.</p>
         <button
-          onClick={() => navigate('/dashboard')}
-          className="mt-6 rounded-lg border border-border bg-white px-4 py-2 text-sm font-medium text-ink transition hover:border-signal hover:bg-signal-soft hover:text-signal"
+          onClick={() => navigate(`/interview/results?session_id=${sessionId}`)}
+          className="mt-6 rounded-lg bg-gradient-to-r from-[#4640DE] via-[#5A3FD6] to-[#3B5BDB] px-6 py-2.5 text-sm font-semibold text-white shadow-[0_10px_30px_-12px_rgba(70,64,222,0.6)] transition hover:brightness-110"
         >
-          Back to Dashboard
+          View my results →
         </button>
       </div>
     )

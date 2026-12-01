@@ -1,6 +1,6 @@
 """Step 5: rule-based scoring. Every formula is fixed and saved with the results."""
 import asyncio
-
+from datetime import timezone
 from app.services.evaluation_service import evaluate_answer, keyword_overlap_ratio
 
 LEVEL_WEIGHT = {"easy": 1, "medium": 2, "hard": 3}
@@ -102,9 +102,39 @@ def skill_table(skills, mcq_rows, desc_rows):
         })
     return table
 
+def _as_utc(t):
+    if t is not None and t.tzinfo is None:  # MongoDB returns times without a timezone
+        return t.replace(tzinfo=timezone.utc)
+    return t
+
+
+def mcq_questions(session):
+    """Every MCQ answered: level, your choice, right or wrong, seconds. No answer key."""
+    pools = {p["skill"]: {q["id"]: q for q in p.get("mcq", [])} for p in session.get("pools", [])}
+    rows = []
+    for i, e in enumerate(session.get("mcq_log", []), 1):
+        q = pools.get(e["skill"], {}).get(e.get("question_id"), {})
+        rows.append({
+            "n": i, "skill": e["skill"], "level": e["level"],
+            "question": q.get("question", ""), "selected": e.get("selected"),
+            "correct": e["correct"], "seconds": e["seconds"],
+        })
+    return rows
+
+
+def add_descriptive_seconds(desc_rows, started_at):
+    """Time between one saved answer and the one before it (the first starts at round start)."""
+    prev = _as_utc(started_at)
+    for d in desc_rows:
+        now = _as_utc(d.get("answered_at"))
+        d["seconds"] = round((now - prev).total_seconds(), 1) if now and prev else None
+        if now:
+            prev = now
+    return desc_rows
 
 def build_results(session, desc_rows):
     """Put everything together. No AI here."""
+    desc_rows = add_descriptive_seconds(list(desc_rows), session.get("descriptive_started_at"))
     log = session.get("mcq_log", [])
     mcq_rows = mcq_breakdown(log)
     mcq_overall = mcq_score(log)
@@ -123,7 +153,7 @@ def build_results(session, desc_rows):
             "mcq_score": mcq_overall,
             "descriptive_score": desc_overall,
         },
-        "mcq": {"per_skill": mcq_rows, "answered": len(log)},
+        "mcq": {"per_skill": mcq_rows, "answered": len(log), "questions": mcq_questions(session)},
         "descriptive": {
             "answers": desc_rows,
             "total": len(desc_rows),
