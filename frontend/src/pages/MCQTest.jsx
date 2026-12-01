@@ -85,7 +85,7 @@ export default function MCQTest() {
           interview.
         </p>
         <button
-          onClick={() => navigate(`/interview/descriptive?session_id=${sessionId}`)}
+          onClick={goToDescriptive}
           className="mt-6 rounded-lg bg-gradient-to-r from-[#4640DE] via-[#5A3FD6] to-[#3B5BDB] px-6 py-2.5 text-sm font-semibold text-white shadow-[0_10px_30px_-12px_rgba(70,64,222,0.6)] transition hover:brightness-110"
         >
           Continue to descriptive round →
@@ -160,4 +160,15 @@ export default function MCQTest() {
       </div>
     </>
   )
+}
+
+// Ask for the microphone now (monitor is off here), so no popup appears later in fullscreen
+async function goToDescriptive() {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      stream.getTracks().forEach((t) => t.stop())
+    } catch {
+      // Denied: the student can still type their answers
+    }
+    navigate(`/interview/descriptive?session_id=${sessionId}`)
 }

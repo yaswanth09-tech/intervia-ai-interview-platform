@@ -21,6 +21,8 @@ export default function DescriptiveRound() {
   const [textAnswer, setTextAnswer] = useState('')
   const [isRecording, setIsRecording] = useState(false)
   const [recordedBlob, setRecordedBlob] = useState(null)
+  const [transcript, setTranscript] = useState('')
+  const [transcribing, setTranscribing] = useState(false)
   const mediaRecorderRef = useRef(null)
   const chunksRef = useRef([])
 
@@ -52,7 +54,23 @@ export default function DescriptiveRound() {
   useEffect(() => {
     if (done && document.fullscreenElement) document.exitFullscreen().catch(() => {})
   }, [done])
-
+  async function transcribeBlob(blob) {
+    setTranscribing(true)
+    setTranscript('')
+    setError('')
+    try {
+      const form = new FormData()
+      form.append('file', blob, 'answer.webm')
+      const res = await api.post(`/interview/answer/transcribe?session_id=${sessionId}`, form, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      })
+      setTranscript(res.data.text)
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Could not transcribe. Please record again.')
+    } finally {
+      setTranscribing(false)
+    }
+  }
   async function startRecording() {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
@@ -62,13 +80,16 @@ export default function DescriptiveRound() {
         if (e.data.size > 0) chunksRef.current.push(e.data)
       }
       recorder.onstop = () => {
-        setRecordedBlob(new Blob(chunksRef.current, { type: 'audio/webm' }))
+        const blob = new Blob(chunksRef.current, { type: 'audio/webm' })
+        setRecordedBlob(blob)
         stream.getTracks().forEach((t) => t.stop())
+        transcribeBlob(blob)
       }
       recorder.start()
       mediaRecorderRef.current = recorder
       setIsRecording(true)
       setRecordedBlob(null)
+      setTranscript('')
     } catch {
       setError('Microphone access denied. Switch to typing instead.')
     }
@@ -83,6 +104,7 @@ export default function DescriptiveRound() {
   async function moveOn() {
     setTextAnswer('')
     setRecordedBlob(null)
+    setTranscript('')
     if (index < questions.length - 1) {
       setIndex(index + 1)
       return
@@ -120,17 +142,16 @@ export default function DescriptiveRound() {
         'Could not save your answer.'
       )
     } else {
-      if (!recordedBlob) return setError('Record an answer first, or skip.')
-      const form = new FormData()
-      form.append('file', recordedBlob, 'answer.webm')
+      if (!transcript) return setError('Record an answer first, or skip.')
       send(
         () =>
-          api.post(
-            `/interview/answer/voice?session_id=${sessionId}&question_id=${current.id}`,
-            form,
-            { headers: { 'Content-Type': 'multipart/form-data' } }
-          ),
-        'Could not transcribe your answer. Try again.'
+          api.post('/interview/answer/text', {
+            session_id: sessionId,
+            question_id: current.id,
+            answer_text: transcript,
+            answer_type: 'voice',
+          }),
+        'Could not save your answer.'
       )
     }
   }
@@ -253,6 +274,15 @@ export default function DescriptiveRound() {
               {recordedBlob && !isRecording && (
                 <div>
                   <audio controls src={URL.createObjectURL(recordedBlob)} className="mx-auto mb-3" />
+                  {transcribing ? (
+                    <p className="mb-3 text-sm text-muted">Converting your speech to text…</p>
+                  ) : (
+                    transcript && (
+                      <p className="mb-3 whitespace-pre-wrap rounded-lg border border-border bg-white p-3 text-left text-sm text-ink">
+                        {transcript}
+                      </p>
+                    )
+                  )}
                   <button onClick={startRecording} className="text-sm text-muted underline hover:text-ink">
                     Re-record
                   </button>
@@ -273,7 +303,7 @@ export default function DescriptiveRound() {
         </button>
         <button
           onClick={handleSubmit}
-          disabled={submitting || isRecording}
+          disabled={submitting || isRecording || transcribing}
           className="ml-auto rounded-lg bg-gradient-to-r from-[#4640DE] via-[#5A3FD6] to-[#3B5BDB] px-6 py-2.5 text-sm font-semibold text-white shadow-[0_10px_30px_-12px_rgba(70,64,222,0.6)] transition hover:brightness-110 disabled:opacity-50"
         >
           {submitting

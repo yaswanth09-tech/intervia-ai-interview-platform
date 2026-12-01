@@ -32,3 +32,9 @@ class DescriptiveAnswerRecord(BaseModel):
     answer_type: AnswerType
     answer_text: str | None = None
     answered_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+class SubmitTextAnswerRequest(BaseModel):
+    session_id: str
+    question_id: str
+    answer_text: str
+    answer_type: AnswerType = AnswerType.text

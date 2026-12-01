@@ -383,8 +383,10 @@ async def submit_text_answer(
     if not payload.answer_text.strip():
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Answer cannot be empty.")
 
+    # "voice" is allowed here because the text came from our own transcription
+    answer_type = AnswerType.voice if payload.answer_type == AnswerType.voice else AnswerType.text
     return await _store_descriptive_answer(
-        payload.session_id, payload.question_id, AnswerType.text, payload.answer_text.strip()
+        payload.session_id, payload.question_id, answer_type, payload.answer_text.strip()
     )
 
 
@@ -1040,3 +1042,34 @@ async def log_integrity(
     )
     logger.info("integrity session=%s types=%s", session_id, [e["type"] for e in events])
     return {"saved": len(events)}
+
+@router.post("/answer/transcribe")
+async def transcribe_only(
+    session_id: str,
+    file: UploadFile,
+    current_user: UserOut = Depends(get_current_user),
+):
+    """Turn a recording into text without saving an answer. Used for the preview."""
+    await _get_owned_session(session_id, current_user.id)
+
+    audio_bytes = await file.read()
+    if len(audio_bytes) == 0 or len(audio_bytes) > MAX_AUDIO_SIZE_BYTES:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid audio file.")
+
+    suffix = os.path.splitext(file.filename or "")[1] or ".webm"
+    with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
+        tmp.write(audio_bytes)
+        tmp_path = tmp.name
+    try:
+        transcript = transcribe_audio(tmp_path)
+    except Exception as e:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Transcription failed: {e}")
+    finally:
+        os.unlink(tmp_path)
+
+    if not transcript:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Could not hear any speech. Please record again.",
+        )
+    return {"text": transcript}
